@@ -155,6 +155,9 @@ export default function App() {
               ให้สันกลางเขียวขึ้น
             </h1>
             <p className="text-sm md:text-base opacity-80 mb-12 font-light leading-relaxed">
+              " บ้านสร้างสุข สันกลาง "
+            </p>
+            <p className="text-sm md:text-base opacity-80 mb-12 font-light leading-relaxed">
               ระบบบันทึกข้อมูลการคัดแยกขยะ
               <br />
               อำเภอสันกำแพง จังหวัดเชียงใหม่

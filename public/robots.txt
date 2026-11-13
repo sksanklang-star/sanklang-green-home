@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /community
+Allow: /guide
+Disallow: /api/
+Disallow: /admin/
+Disallow: /history
+Disallow: /household
+Disallow: /record
+
+Sitemap: https://sanklang-green.com/sitemap.xml
