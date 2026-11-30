@@ -1,5 +1,6 @@
 "use client";
 
+import NongAsaChat from "@/components/NongAsaChat";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -283,16 +284,7 @@ export default function MainLayout({
       </div>
 
       {/* ปุ่มลอย "ถามน้องอาสา" */}
-      {/* <button
-        type="button"
-        onClick={() => alert("เปิดหน้าต่างแชทถามน้องอาสา")}
-        className="fixed bottom-5 right-6 z-40 flex items-center gap-2.5 bg-[#085f46] hover:bg-[#064e39] text-white pl-2 pr-4 py-2 rounded-full shadow-lg hover:shadow-xl transition-all"
-      >
-        <div className="w-9 h-9 rounded-full bg-white flex items-center justify-center overflow-hidden shrink-0">
-          <Bot className="w-6 h-6 text-[#085f46]" />
-        </div>
-        <span className="text-sm font-semibold">ถามน้องอาสา</span>
-      </button> */}
+      <NongAsaChat />
     </div>
   );
 }
