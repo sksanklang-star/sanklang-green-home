@@ -61,7 +61,12 @@ export async function verifyAdminCookie(request: Request, secret: string): Promi
   const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([^;]+)`));
   if (!match) return false;
 
-  const token = match[1];
+  let token = "";
+  try {
+    token = decodeURIComponent(match[1]);
+  } catch {
+    return false;
+  }
   const parts = token.split(".");
   if (parts.length !== 2) return false;
 
@@ -96,12 +101,12 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
     const body: any = await request.json();
     const action = String(body.action || "");
 
-    if (action === "logout") {
+if (action === "logout") {
       return new Response(JSON.stringify({ success: true }), {
         status: 200,
         headers: {
           "Content-Type": "application/json",
-          "Set-Cookie": `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureFlag}`,
+          "Set-Cookie": `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
         },
       });
     }
@@ -152,7 +157,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         status: 200,
         headers: {
           "Content-Type": "application/json",
-          "Set-Cookie": `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MAX_AGE}${secureFlag}`,
+          "Set-Cookie": `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE}${secureFlag}`,
         },
       });
     }

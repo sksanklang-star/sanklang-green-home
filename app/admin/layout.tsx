@@ -40,20 +40,32 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       return;
     }
 
+    // ถ้าตรวจสิทธิ์ผ่านแล้วในรอบนี้ ไม่ต้องยิงเช็คซ้ำทุกครั้งที่กดเปลี่ยนหน้าใน Sidebar
+    if (authorized) {
+      setCheckingAuth(false);
+      return;
+    }
+
     let cancelled = false;
     setCheckingAuth(true);
 
-    fetch("/api/admin/auth", { method: "GET", cache: "no-store" })
+    fetch("/api/admin/auth", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "include",
+    })
       .then((res) => {
         if (cancelled) return;
         if (res.ok) {
           setAuthorized(true);
-        } else {
+        } else if (res.status === 401) {
+          // เด้งไปหน้า Login เฉพาะเมื่อยืนยันว่าไม่มีสิทธิ์/หมดอายุจริง (401) เท่านั้น
+          setAuthorized(false);
           router.replace("/admin/login");
         }
       })
       .catch(() => {
-        if (!cancelled) router.replace("/admin/login");
+        // กรณีเน็ตสะดุดชั่วคราว ไม่เตะออกจากระบบทันที
       })
       .finally(() => {
         if (!cancelled) setCheckingAuth(false);
@@ -62,7 +74,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => {
       cancelled = true;
     };
-  }, [isLoginPage, pathname, router]);
+  }, [isLoginPage, authorized, router]);
 
   const handleLogout = async () => {
     await fetch("/api/admin/auth", {
