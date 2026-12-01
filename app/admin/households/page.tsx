@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   Clock,
   Pencil,
+  Trash2,
   MapPin,
+  Download,
   Loader2,
   X,
   Check,
@@ -29,6 +31,7 @@ interface HouseholdItem {
   qgis_id: string | null;
   lat: number | null;
   lng: number | null;
+  record_count?: number;
 }
 
 export default function AdminHouseholdsPage() {
@@ -37,13 +40,12 @@ export default function AdminHouseholdsPage() {
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [households, setHouseholds] = useState<HouseholdItem[]>([]);
 
-  // ตัวกรองค้นหาครัวเรือน
   const [searchQ, setSearchQ] = useState("");
   const [mooFilter, setMooFilter] = useState("all");
 
-  // Modal แก้ไขข้อมูลบ้าน
   const [editing, setEditing] = useState<HouseholdItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const loadData = useCallback(async (q = "", moo = "all") => {
     setLoading(true);
@@ -109,7 +111,39 @@ export default function AdminHouseholdsPage() {
     }
   };
 
+  const handleDeleteHousehold = async (h: HouseholdItem) => {
+    const recCount = Number(h.record_count) || 0;
+    const confirmed = window.confirm(
+      `⚠️ ยืนยันลบ "บ้านเลขที่ ${h.house_number} หมู่ที่ ${h.moo}" ออกจากระบบ?\n\n` +
+        `การลบนี้จะลบข้อมูลการบันทึกขยะทั้งหมด (${recCount} รายการ) และเรื่องแจ้งแก้ไขของบ้านนี้ถาวร\n` +
+        `(รูปภาพทั้งหมดจะถูกย้ายไปเก็บในถังขยะ)`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(h.id);
+    try {
+      const res = await fetch("/api/admin/data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete_household",
+          id: h.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "ไม่สามารถลบครัวเรือนได้");
+        return;
+      }
+      setHouseholds((prev) => prev.filter((item) => item.id !== h.id));
+      setReports((prev) => prev.filter((r) => r.household_id !== h.id));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const pendingCount = reports.filter((r) => r.status === "pending").length;
+  const mooSuffixLabel = mooFilter === "all" ? "ทุกหมู่" : `หมู่ ${mooFilter}`;
 
   return (
     <div className="space-y-6">
@@ -121,7 +155,7 @@ export default function AdminHouseholdsPage() {
       </div>
 
       {/* แท็บสลับมุมมอง */}
-      <div className="flex gap-2 border-b border-gray-200 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3">
         <button
           type="button"
           onClick={() => setTab("reports")}
@@ -142,7 +176,7 @@ export default function AdminHouseholdsPage() {
               : "bg-white border border-gray-200 text-gray-700 hover:bg-gray-50"
           }`}
         >
-          ค้นหาและแก้ไขข้อมูลครัวเรือน
+          ค้นหา แก้ไข และส่งออกรายชื่อครัวเรือน
         </button>
       </div>
 
@@ -211,90 +245,151 @@ export default function AdminHouseholdsPage() {
         </div>
       )}
 
-      {/* แท็บ 2: ค้นหาและแก้ไขข้อมูลครัวเรือน */}
+      {/* แท็บ 2: ค้นหา ลบ และ Export รายชื่อครัวเรือน */}
       {tab === "households" && (
-        <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              loadData(searchQ, mooFilter);
-            }}
-            className="flex flex-col sm:flex-row gap-2.5"
-          >
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="ค้นหาบ้านเลขที่ เช่น 123 หรือ 45/1"
-                className="w-full border border-gray-300 rounded-xl pl-10 pr-3 py-2 text-sm focus:outline-none focus:border-[#085f46]"
-              />
+        <div className="space-y-4">
+          {/* กล่อง Export รายชื่อบ้านที่เข้าร่วม (2 แบบ) */}
+          <div className="bg-[#f8faf7] border border-gray-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold text-gray-900">
+                ส่งออกรายชื่อบ้านที่เข้าร่วม (.CSV · {mooSuffixLabel})
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                เลือกหมู่บ้านในตัวกรองด้านล่างเพื่อส่งออกเฉพาะหมู่ หรือเลือก "ทุกหมู่บ้าน" เพื่อส่งออกทั้งตำบล
+              </p>
             </div>
-            <select
-              value={mooFilter}
-              onChange={(e) => setMooFilter(e.target.value)}
-              className="border border-gray-300 rounded-xl px-3.5 py-2 text-sm bg-white"
-            >
-              <option value="all">ทุกหมู่บ้าน</option>
-              {[1, 2, 3, 4, 5, 6, 7].map((m) => (
-                <option key={m} value={m}>
-                  หมู่ที่ {m}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="bg-[#085f46] hover:bg-[#064e39] text-white font-semibold text-xs px-5 py-2.5 rounded-xl"
-            >
-              ค้นหา
-            </button>
-          </form>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={`/api/admin/export?type=households_active&moo=${encodeURIComponent(mooFilter)}`}
+                className="inline-flex items-center gap-1.5 bg-[#085f46] hover:bg-[#064e39] text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export บ้านที่บันทึกขยะแล้ว</span>
+              </a>
+              <a
+                href={`/api/admin/export?type=households_inactive&moo=${encodeURIComponent(mooFilter)}`}
+                className="inline-flex items-center gap-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-800 text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export บ้านที่เข้าสู่ระบบแต่ยังไม่เคยบันทึก</span>
+              </a>
+            </div>
+          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 text-gray-500">
-                  <th className="py-2.5 pr-4 font-medium">บ้านเลขที่</th>
-                  <th className="py-2.5 px-4 font-medium">หมู่</th>
-                  <th className="py-2.5 px-4 font-medium">QGIS ID</th>
-                  <th className="py-2.5 px-4 font-medium">พิกัด (Lat, Lng)</th>
-                  <th className="py-2.5 pl-4 font-medium text-right">จัดการ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {households.map((h) => (
-                  <tr key={h.id} className="hover:bg-gray-50/60">
-                    <td className="py-3 pr-4 font-semibold text-gray-900">
-                      {h.house_number}
-                    </td>
-                    <td className="py-3 px-4">หมู่ {h.moo}</td>
-                    <td className="py-3 px-4 text-gray-500">
-                      {h.qgis_id || "-"}
-                    </td>
-                    <td className="py-3 px-4">
-                      {h.lat && h.lng ? (
-                        <span className="inline-flex items-center gap-1 text-[#085f46] text-xs">
-                          <MapPin className="w-3.5 h-3.5" />
-                          {Number(h.lat).toFixed(5)}, {Number(h.lng).toFixed(5)}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400 text-xs">ยังไม่ปักหมุด</span>
-                      )}
-                    </td>
-                    <td className="py-3 pl-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setEditing(h)}
-                        className="inline-flex items-center gap-1 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-medium px-3 py-1.5 rounded-lg"
-                      >
-                        <Pencil className="w-3 h-3" /> แก้ไข
-                      </button>
-                    </td>
-                  </tr>
+          <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                loadData(searchQ, mooFilter);
+              }}
+              className="flex flex-col sm:flex-row gap-2.5"
+            >
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                  placeholder="ค้นหาบ้านเลขที่ เช่น 123 หรือ 45/1"
+                  className="w-full border border-gray-300 rounded-xl pl-10 pr-3 py-2 text-sm focus:outline-none focus:border-[#085f46]"
+                />
+              </div>
+              <select
+                value={mooFilter}
+                onChange={(e) => setMooFilter(e.target.value)}
+                className="border border-gray-300 rounded-xl px-3.5 py-2 text-sm bg-white"
+              >
+                <option value="all">ทุกหมู่บ้าน</option>
+                {[1, 2, 3, 4, 5, 6, 7].map((m) => (
+                  <option key={m} value={m}>
+                    หมู่ที่ {m}
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+              <button
+                type="submit"
+                className="bg-[#085f46] hover:bg-[#064e39] text-white font-semibold text-xs px-5 py-2.5 rounded-xl"
+              >
+                ค้นหา
+              </button>
+            </form>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 text-gray-500">
+                    <th className="py-2.5 pr-4 font-medium">บ้านเลขที่</th>
+                    <th className="py-2.5 px-4 font-medium">หมู่</th>
+                    <th className="py-2.5 px-4 font-medium">การบันทึกขยะ</th>
+                    <th className="py-2.5 px-4 font-medium">พิกัด (Lat, Lng)</th>
+                    <th className="py-2.5 pl-4 font-medium text-right">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {households.map((h) => {
+                    const recCount = Number(h.record_count) || 0;
+                    return (
+                      <tr key={h.id} className="hover:bg-gray-50/60">
+                        <td className="py-3 pr-4 font-semibold text-gray-900">
+                          {h.house_number}
+                          {h.qgis_id && (
+                            <span className="block text-[11px] font-normal text-gray-400">
+                              QGIS: {h.qgis_id}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">หมู่ {h.moo}</td>
+                        <td className="py-3 px-4">
+                          {recCount > 0 ? (
+                            <span className="inline-block bg-[#eef3e3] text-[#085f46] text-xs font-semibold px-2.5 py-0.5 rounded-full">
+                              บันทึกแล้ว {recCount} รายการ
+                            </span>
+                          ) : (
+                            <span className="inline-block bg-gray-100 text-gray-500 text-xs px-2.5 py-0.5 rounded-full">
+                              ยังไม่เคยบันทึก
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          {h.lat && h.lng ? (
+                            <span className="inline-flex items-center gap-1 text-[#085f46] text-xs">
+                              <MapPin className="w-3.5 h-3.5" />
+                              {Number(h.lat).toFixed(5)}, {Number(h.lng).toFixed(5)}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 text-xs">ยังไม่ปักหมุด</span>
+                          )}
+                        </td>
+                        <td className="py-3 pl-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditing(h)}
+                              className="inline-flex items-center gap-1 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-medium px-2.5 py-1.5 rounded-lg"
+                            >
+                              <Pencil className="w-3 h-3" /> แก้ไข
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === h.id}
+                              onClick={() => handleDeleteHousehold(h)}
+                              className="inline-flex items-center gap-1 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-medium px-2.5 py-1.5 rounded-lg disabled:opacity-50"
+                            >
+                              {deletingId === h.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3 h-3" />
+                              )}
+                              ลบ
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -414,7 +509,11 @@ export default function AdminHouseholdsPage() {
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 bg-[#085f46] hover:bg-[#064e39] text-white text-xs font-semibold px-5 py-2 rounded-xl"
               >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
                 <span>บันทึกการแก้ไข</span>
               </button>
             </div>

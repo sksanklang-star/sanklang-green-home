@@ -3,6 +3,7 @@ import { verifyAdminCookie } from "./auth";
 
 interface Env {
   DB: any;
+  BUCKET?: any; // 👈 เพิ่มบรรทัดนี้เข้าไปครับ
   ADMIN_SESSION_SECRET: string;
 }
 
@@ -120,17 +121,23 @@ export const onRequestGet = async (context: { request: Request; env: Env }) => {
          LIMIT 100`
       );
 
-      let houseSql = "SELECT id, house_number, moo, qgis_id, lat, lng FROM households WHERE 1=1";
+      let houseSql = `
+        SELECT h.id, h.house_number, h.moo, h.qgis_id, h.lat, h.lng,
+               COUNT(r.id) AS record_count
+        FROM households h
+        LEFT JOIN waste_records r ON r.household_id = h.id
+        WHERE 1=1
+      `;
       const houseParams: any[] = [];
       if (mooFilter !== "all" && ["1", "2", "3", "4", "5", "6", "7"].includes(mooFilter)) {
-        houseSql += " AND moo = ?";
+        houseSql += " AND h.moo = ?";
         houseParams.push(Number(mooFilter));
       }
       if (q) {
-        houseSql += " AND house_number LIKE ?";
+        houseSql += " AND h.house_number LIKE ?";
         houseParams.push(`%${q}%`);
       }
-      houseSql += " ORDER BY moo ASC, id DESC LIMIT 100";
+      houseSql += " GROUP BY h.id ORDER BY h.moo ASC, h.id DESC LIMIT 100";
 
       const [reportsRes, housesRes] = await env.DB.batch([
         reportsStmt,
@@ -243,6 +250,61 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
         .run();
 
       return jsonRes({ success: true, baseHouseholds: cleanMap });
+    }
+
+    // 4. ลบครัวเรือน พร้อมข้อมูลการบันทึกทั้งหมด (และย้ายรูปเข้า trash/)
+    if (action === "delete_household") {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return jsonRes({ error: "รหัสครัวเรือนไม่ถูกต้อง" }, 400);
+      }
+
+      // ย้ายรูปภาพทั้งหมดของบ้านนี้บน R2 ไปเก็บใน trash/ ก่อนลบ
+      if (env.BUCKET) {
+        const clientIp = request.headers.get("CF-Connecting-IP") || "admin";
+        const recRes = await env.DB.prepare(
+          "SELECT images FROM waste_records WHERE household_id = ?1"
+        )
+          .bind(id)
+          .all();
+
+        for (const row of recRes?.results || []) {
+          let urls: string[] = [];
+          try {
+            urls = JSON.parse(row.images || "[]");
+          } catch {}
+
+          for (const url of urls) {
+            if (typeof url === "string" && url.startsWith("/api/image?key=")) {
+              const r2Key = decodeURIComponent(url.slice("/api/image?key=".length));
+              if (!r2Key.includes("..") && !r2Key.startsWith("trash/")) {
+                const obj = await env.BUCKET.get(r2Key);
+                if (obj) {
+                  await env.BUCKET.put(`trash/${r2Key}`, obj.body, {
+                    httpMetadata: obj.httpMetadata,
+                    customMetadata: {
+                      deletedAt: new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString(),
+                      deletedByIp: `ADMIN_DEL_HOUSE (${clientIp})`,
+                      householdId: String(id),
+                      originalKey: r2Key,
+                    },
+                  });
+                  await env.BUCKET.delete(r2Key);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // ลบข้อมูลทั้งหมดที่ผูกกับบ้านนี้พร้อมกันในครั้งเดียว
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM waste_records WHERE household_id = ?1").bind(id),
+        env.DB.prepare("DELETE FROM household_reports WHERE household_id = ?1").bind(id),
+        env.DB.prepare("DELETE FROM households WHERE id = ?1").bind(id),
+      ]);
+
+      return jsonRes({ success: true });
     }
 
     return jsonRes({ error: "คำสั่งไม่ถูกต้อง" }, 400);

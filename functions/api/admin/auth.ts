@@ -1,5 +1,6 @@
 // ไฟล์: functions/api/admin/auth.ts
 interface Env {
+  ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;
   ADMIN_SESSION_SECRET: string;
 }
@@ -24,7 +25,7 @@ function recordFailedAttempt(ip: string) {
   const now = Date.now();
   const rec = loginAttempts.get(ip);
   if (!rec || now > rec.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 }); // ล็อก 15 นาที
+    loginAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
   } else {
     rec.count += 1;
   }
@@ -76,7 +77,7 @@ export async function verifyAdminCookie(request: Request, secret: string): Promi
   }
 }
 
-// GET: ตรวจสอบว่าล็อกอินอยู่หรือไม่
+// GET: ตรวจสอบสิทธิ์
 export const onRequestGet = async (context: { request: Request; env: Env }) => {
   const ok = await verifyAdminCookie(context.request, context.env.ADMIN_SESSION_SECRET);
   return new Response(JSON.stringify({ authenticated: ok }), {
@@ -109,30 +110,40 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
       const clientIp = request.headers.get("CF-Connecting-IP") || "127.0.0.1";
       if (!checkBruteForce(clientIp)) {
         return new Response(
-          JSON.stringify({ error: "ใส่รหัสผ่านผิดเกินกำหนด กรุณารอ 15 นาทีแล้วลองใหม่" }),
+          JSON.stringify({ error: "ใส่ข้อมูลผิดเกินกำหนด กรุณารอ 15 นาทีแล้วลองใหม่" }),
           { status: 429, headers: { "Content-Type": "application/json" } }
         );
       }
 
-      if (!env.ADMIN_PASSWORD || !env.ADMIN_SESSION_SECRET) {
+      if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD || !env.ADMIN_SESSION_SECRET) {
         return new Response(
-          JSON.stringify({ error: "ยังไม่ได้ตั้งค่า ADMIN_PASSWORD หรือ ADMIN_SESSION_SECRET" }),
+          JSON.stringify({ error: "ยังไม่ได้ตั้งค่า ADMIN_USERNAME, ADMIN_PASSWORD หรือ ADMIN_SESSION_SECRET" }),
           { status: 500, headers: { "Content-Type": "application/json" } }
         );
       }
 
+      const inputUsername = String(body.username || "").trim();
       const inputPassword = String(body.password || "");
-      if (!timingSafeEqual(inputPassword, env.ADMIN_PASSWORD)) {
+
+      // ตรวจทั้งสองค่าก่อนสรุปผล เพื่อป้องกันการจับเวลาเดาว่าชื่อผู้ใช้มีจริงหรือไม่
+      const isUserMatch = timingSafeEqual(inputUsername, env.ADMIN_USERNAME);
+      const isPassMatch = timingSafeEqual(inputPassword, env.ADMIN_PASSWORD);
+
+      if (!isUserMatch || !isPassMatch) {
         recordFailedAttempt(clientIp);
-        return new Response(JSON.stringify({ error: "รหัสผ่านไม่ถูกต้อง" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify({ error: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
       }
 
       loginAttempts.delete(clientIp);
       const payloadB64 = btoa(
-        JSON.stringify({ role: "admin", exp: Date.now() + SESSION_MAX_AGE * 1000 })
+        JSON.stringify({
+          role: "admin",
+          username: env.ADMIN_USERNAME,
+          exp: Date.now() + SESSION_MAX_AGE * 1000,
+        })
       );
       const sigHex = await hmacSign(payloadB64, env.ADMIN_SESSION_SECRET);
       const token = `${payloadB64}.${sigHex}`;

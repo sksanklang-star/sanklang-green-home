@@ -3,10 +3,11 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, Lock, Loader2, ArrowLeft, Eye, EyeOff } from "lucide-react";
+import { ShieldCheck, User, Lock, Loader2, ArrowLeft, Eye, EyeOff } from "lucide-react";
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -14,7 +15,7 @@ export default function AdminLoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password.trim() || loading) return;
+    if (!username.trim() || !password.trim() || loading) return;
 
     setLoading(true);
     setError("");
@@ -23,7 +24,11 @@ export default function AdminLoginPage() {
       const res = await fetch("/api/admin/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "login", password }),
+        body: JSON.stringify({
+          action: "login",
+          username: username.trim(),
+          password,
+        }),
       });
 
       const data = await res.json();
@@ -56,21 +61,44 @@ export default function AdminLoginPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* ช่องชื่อผู้ใช้ */}
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-800">
-              รหัสผ่านเจ้าหน้าที่
+              ชื่อผู้ใช้ (Username)
+            </label>
+            <div className="relative">
+              <User className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  setError("");
+                }}
+                placeholder="กรอกชื่อผู้ใช้"
+                autoFocus
+                className="w-full bg-white border border-gray-300 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#085f46]/20 focus:border-[#085f46]"
+              />
+            </div>
+          </div>
+
+          {/* ช่องรหัสผ่าน */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-800">
+              รหัสผ่าน (Password)
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   setError("");
                 }}
                 placeholder="กรอกรหัสผ่าน"
-                autoFocus
                 className="w-full bg-white border border-gray-300 rounded-xl pl-10 pr-10 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#085f46]/20 focus:border-[#085f46]"
               />
               <button
@@ -92,7 +120,7 @@ export default function AdminLoginPage() {
 
           <button
             type="submit"
-            disabled={loading || !password.trim()}
+            disabled={loading || !username.trim() || !password.trim()}
             className="w-full inline-flex items-center justify-center gap-2 bg-[#085f46] hover:bg-[#064e39] disabled:opacity-60 text-white font-semibold text-sm py-3 rounded-xl transition-colors"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
