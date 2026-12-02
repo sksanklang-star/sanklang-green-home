@@ -35,29 +35,40 @@ export const onRequestGet = async (context: { request: Request; env: Env }) => {
 
   try {
     // 1. ภาพรวม Dashboard
+    // 1. ภาพรวม Dashboard (รองรับเลือกปี/เดือน + กราฟ 12 เดือนแยก 7 หมู่บ้าน)
     if (type === "overview") {
       const nowThai = new Date(Date.now() + 7 * 60 * 60 * 1000);
       const todayStr = nowThai.toISOString().split("T")[0];
-      const monthStartStr = `${todayStr.slice(0, 7)}-01`;
 
-      const [todayRes, monthRes, pendingRes, villageRes, settingsRes] = await env.DB.batch([
+      const rawYear = searchParams.get("year") || todayStr.slice(0, 4);
+      const year = /^\d{4}$/.test(rawYear) ? rawYear : todayStr.slice(0, 4);
+
+      const rawMonth = searchParams.get("month") || todayStr.slice(5, 7);
+      const monthNum = Math.min(12, Math.max(1, Number(rawMonth) || Number(todayStr.slice(5, 7))));
+      const monthStr = String(monthNum).padStart(2, "0");
+      const selectedYm = `${year}-${monthStr}`;
+
+      const yearStart = `${year}-01-01`;
+      const yearEnd = `${year}-12-31`;
+
+      const [todayRes, pendingRes, yearlyRes, settingsRes] = await env.DB.batch([
         env.DB.prepare(
           "SELECT COUNT(id) AS cnt, ROUND(COALESCE(SUM(weight_kg), 0), 2) AS kg FROM waste_records WHERE record_date = ?1"
         ).bind(todayStr),
         env.DB.prepare(
-          "SELECT COUNT(DISTINCT household_id) AS houses, COUNT(id) AS cnt, ROUND(COALESCE(SUM(weight_kg), 0), 2) AS kg FROM waste_records WHERE record_date >= ?1 AND record_date <= ?2"
-        ).bind(monthStartStr, todayStr),
-        env.DB.prepare(
           "SELECT COUNT(id) AS cnt FROM household_reports WHERE status = 'pending'"
         ),
         env.DB.prepare(
-          `SELECT h.moo AS moo, COUNT(DISTINCT r.household_id) AS participating,
-                  COUNT(r.id) AS records, ROUND(COALESCE(SUM(r.weight_kg), 0), 2) AS kg
+          `SELECT substr(r.record_date, 1, 7) AS ym,
+                  h.moo AS moo,
+                  COUNT(DISTINCT r.household_id) AS participating,
+                  COUNT(r.id) AS records,
+                  ROUND(COALESCE(SUM(r.weight_kg), 0), 2) AS kg
            FROM households h
            INNER JOIN waste_records r ON r.household_id = h.id
            WHERE r.record_date >= ?1 AND r.record_date <= ?2
-           GROUP BY h.moo`
-        ).bind(monthStartStr, todayStr),
+           GROUP BY ym, h.moo`
+        ).bind(yearStart, yearEnd),
         env.DB.prepare("SELECT value FROM app_settings WHERE key = 'base_households' LIMIT 1"),
       ]);
 
@@ -72,38 +83,73 @@ export const onRequestGet = async (context: { request: Request; env: Env }) => {
         } catch {}
       }
 
-      const vLookup = new Map<number, any>();
-      for (const r of villageRes?.results || []) {
-        vLookup.set(Number(r.moo), r);
+      // จัดกลุ่มข้อมูล 12 เดือน × 7 หมู่บ้าน
+      const lookup = new Map<string, { participating: number; records: number; weightKg: number }>();
+      for (const r of yearlyRes?.results || []) {
+        lookup.set(`${r.ym}_${r.moo}`, {
+          participating: Number(r.participating) || 0,
+          records: Number(r.records) || 0,
+          weightKg: Number(r.kg) || 0,
+        });
       }
 
+      const monthlyTrend = Array.from({ length: 12 }, (_, idx) => {
+        const m = String(idx + 1).padStart(2, "0");
+        const ym = `${year}-${m}`;
+        let totalParticipating = 0;
+        let totalRecords = 0;
+        let totalWeightKg = 0;
+        const byVillage: Record<number, { participating: number; records: number; weightKg: number }> = {};
+
+        for (let moo = 1; moo <= 7; moo++) {
+          const stat = lookup.get(`${ym}_${moo}`) || { participating: 0, records: 0, weightKg: 0 };
+          byVillage[moo] = stat;
+          totalParticipating += stat.participating;
+          totalRecords += stat.records;
+          totalWeightKg += stat.weightKg;
+        }
+
+        return {
+          month: m,
+          ym,
+          participatingHouseholds: totalParticipating,
+          records: totalRecords,
+          weightKg: Number(totalWeightKg.toFixed(2)),
+          byVillage,
+        };
+      });
+
+      const currentMonthData = monthlyTrend[monthNum - 1];
       const villages = [1, 2, 3, 4, 5, 6, 7].map((moo) => {
         const base = baseMap[moo] || 0;
-        const row = vLookup.get(moo);
-        const participating = Number(row?.participating) || 0;
+        const stat = currentMonthData.byVillage[moo];
         return {
           moo,
           baseHouseholds: base,
-          participating,
-          percent: base > 0 ? Number(((participating / base) * 100).toFixed(1)) : 0,
-          records: Number(row?.records) || 0,
-          weightKg: Number(row?.kg) || 0,
+          participating: stat.participating,
+          percent: base > 0 ? Number(((stat.participating / base) * 100).toFixed(1)) : 0,
+          records: stat.records,
+          weightKg: stat.weightKg,
         };
       });
 
       return jsonRes({
+        year,
+        selectedMonth: monthStr,
+        selectedYm,
         today: {
           date: todayStr,
           records: Number(todayRes?.results?.[0]?.cnt) || 0,
           weightKg: Number(todayRes?.results?.[0]?.kg) || 0,
         },
         month: {
-          participatingHouseholds: Number(monthRes?.results?.[0]?.houses) || 0,
-          records: Number(monthRes?.results?.[0]?.cnt) || 0,
-          weightKg: Number(monthRes?.results?.[0]?.kg) || 0,
+          participatingHouseholds: currentMonthData.participatingHouseholds,
+          records: currentMonthData.records,
+          weightKg: currentMonthData.weightKg,
         },
         pendingReports: Number(pendingRes?.results?.[0]?.cnt) || 0,
         villages,
+        monthlyTrend,
       });
     }
 
